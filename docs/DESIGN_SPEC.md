@@ -1,0 +1,250 @@
+# Smart Food Delivery Management System — Design Specification
+
+**Status:** Proposed baseline (v1.0) for team review — not yet a frozen implementation contract  
+**Scope:** Phase 1 + Phase 2; all five course sprints  
+**Language:** Java 25, Maven  
+**Architecture:** Presentation → Application/Service → Domain; repositories are interfaces implemented in Persistence  
+**Patterns:** Strategy (driver assignment, delivery fee, dynamic pricing, discounts); Observer (notifications)
+
+This document defines proposed **types, data, public behavior, and relationships**, not implementation code. Method declarations below are *API signatures for design review*. Some choices are explicit team design decisions, because the assignment does not prescribe exact APIs or numerical policy values.
+
+## A. Conventions and invariants
+
+- Use `UUID` for object IDs; `BigDecimal` for money; `Instant` for timestamps; `Clock` for deterministic time-dependent behavior; `Optional<T>` for expected absence.
+- Fields are `private`. Expose only necessary accessors; no blanket setters. Return immutable/defensive views of collections.
+- `Customer` and `Manager` extend `User`; order types extend `Order`; driver types extend `Driver`.
+- Orders belong to **one** restaurant. An `OrderItem` stores its unit-price snapshot at order time, so later menu price changes do not rewrite an old order.
+- `Order` owns lifecycle guards; `OrderService` handles persistence and event publication. Pending → Confirmed → Preparing → Ready → Out for Delivery → Delivered, with cancellation from Pending only. An assigned driver is mandatory before Out for Delivery. Delivered orders are immutable.
+- `DriverAssignmentService` verifies both availability and type-specific suitability **before** passing candidates to a strategy. A selection strategy only ranks eligible candidates.
+- Driver pickup distance = driver → restaurant; delivery distance = restaurant → customer. Bicycle/motorcycle limits use delivery distance; electric range uses both segments.
+- Price formula: **total = subtotal + deliveryFee + positiveSurcharge − discount**. Apply *one* dynamic pricing strategy per order; promotional pricing delegates to one discount strategy. Express orders require the express pricing strategy. This rule avoids charging express fees/discounts twice; combinations of simultaneous promotions, peak, and express are outside this baseline until the team explicitly designs them.
+- Inject dependencies through constructors. Persist first and publish corresponding notifications only after a successful state change/assignment; never notify for failed transitions.
+- Each `*Repository` is a domain-facing interface. In-memory implementations are in `repository.memory`. Domain objects do not depend on repositories, UI, or external services.
+- Exceptions may initially use `IllegalArgumentException`, `IllegalStateException`, and `NoSuchElementException`; explicit custom exception types can be approved later if they provide a real benefit.
+- No numeric fee, discount, vehicle limit, address format, or peak-hours constant is prescribed by the assignment. See **Unresolved business rules** below.
+
+### Recommended Java package map
+
+```text
+com.smartfooddelivery
+├── domain.model        # entities, value objects, order/driver subtypes
+├── domain.enums         # statuses
+├── service              # use cases
+├── strategy.driver
+├── strategy.delivery
+├── strategy.pricing
+├── strategy.discount
+├── observer
+├── integration           # notification + payment adapters
+├── repository            # interfaces
+├── repository.memory     # in-memory implementations
+└── presentation          # console UI and composition root
+```
+
+## B. Domain model — 20 types
+
+All listed `get...()` accessors are read-only. Constructors should validate required input, and IDs are provided or generated once.
+
+| Type | Private fields (proposed) | Public API / behavioral methods |
+|---|---|---|
+| `abstract User` | `UUID id`, `String fullName`, `String email`, `String passwordHash` | `getId(): UUID`, `getFullName(): String`, `getEmail(): String`, `matchesPassword(String candidate): boolean` (verify against the stored hash without exposing it) |
+| `Customer extends User` | `String phoneNumber` | `getPhoneNumber(): String` + inherited accessors |
+| `Manager extends User` | no additional state required | inherited accessors; class identity separates manager from customer |
+| `Restaurant` | `UUID id`, `UUID managerId`, `String name`, `GeoLocation location`, `boolean open`, `BigDecimal minimumOrderValue`, `double deliveryRadiusKm`, `Menu menu` | `isOpen(): boolean`, `setOpen(boolean): void`, `isInDeliveryZone(DeliveryAddress): boolean`, `getMenu(): Menu`, `getId(): UUID`, `getManagerId(): UUID`, `getLocation(): GeoLocation`, `getMinimumOrderValue(): BigDecimal` |
+| `Menu` | `UUID restaurantId`, `List<MenuItem> items` | `getAvailableItems(): List<MenuItem>`, `findItem(UUID itemId): Optional<MenuItem>`, `getItems(): List<MenuItem>` (read-only) |
+| `MenuItem` | `UUID id`, `String name`, `BigDecimal price`, `boolean available` | `isAvailable(): boolean`, `getPrice(): BigDecimal`, `getId(): UUID`, `getName(): String`, `setAvailability(boolean): void`, `changePrice(BigDecimal): void` |
+| `abstract Order` | `UUID id`, `UUID customerId`, `UUID restaurantId`, `List<OrderItem> items`, `DeliveryAddress deliveryAddress`, `OrderStatus status`, `UUID assignedDriverId` (nullable), `PriceBreakdown priceBreakdown` (nullable until placement), `Payment payment` (nullable), `Instant createdAt` | `getId(): UUID`, `getCustomerId(): UUID`, `getRestaurantId(): UUID`, `getItems(): List<OrderItem>`, `getDeliveryAddress(): DeliveryAddress`, `getStatus(): OrderStatus`, `getAssignedDriverId(): Optional<UUID>`, `getPriceBreakdown(): Optional<PriceBreakdown>`, `getPayment(): Optional<Payment>`, `getCreatedAt(): Instant`, `calculateSubtotal(): BigDecimal`, `transitionTo(OrderStatus next): void`, `cancel(): void`, `assignDriver(UUID driverId): void`, `setPriceBreakdown(PriceBreakdown): void`, `attachPayment(Payment): void`, `validateTypeRules(Clock): void` (abstract), `requiresExpressPricing(): boolean` (abstract) |
+| `StandardOrder extends Order` | none | `validateTypeRules(Clock): void`, `requiresExpressPricing(): boolean` (false) |
+| `ExpressOrder extends Order` | none | `validateTypeRules(Clock): void`, `requiresExpressPricing(): boolean` (true) |
+| `ScheduledOrder extends Order` | `Instant scheduledFor` | `getScheduledFor(): Instant`, `validateTypeRules(Clock): void` (must be in future when placed), `requiresExpressPricing(): boolean` (false) |
+| `OrderItem` | `UUID menuItemId`, `String itemNameSnapshot`, `BigDecimal unitPriceSnapshot`, `int quantity` | `getMenuItemId(): UUID`, `getQuantity(): int`, `getUnitPriceSnapshot(): BigDecimal`, `getLineTotal(): BigDecimal` |
+| `DeliveryAddress` | `String street`, `String city`, `String details`, `GeoLocation location` | `isStructurallyValid(): boolean`, `getLocation(): GeoLocation`, `getStreet(): String`, `getCity(): String` |
+| `GeoLocation` | `double latitude`, `double longitude` | `getLatitude(): double`, `getLongitude(): double`, `distanceKmTo(GeoLocation other): double` |
+| `abstract Driver` | `UUID id`, `String fullName`, `GeoLocation currentLocation`, `DriverStatus status`, `double averageSpeedKmh` | `getId(): UUID`, `getCurrentLocation(): GeoLocation`, `getStatus(): DriverStatus`, `isAvailable(): boolean`, `getAverageSpeedKmh(): double`, `markBusy(): void`, `markAvailable(): void`, `updateLocation(GeoLocation): void`, `supportsDelivery(Order order, double pickupKm, double deliveryKm): boolean` (abstract) |
+| `BicycleDriver extends Driver` | `double maxDeliveryKm` | `supportsDelivery(Order, double pickupKm, double deliveryKm): boolean` |
+| `MotorcycleDriver extends Driver` | `double maxDeliveryKm` | `supportsDelivery(Order, double pickupKm, double deliveryKm): boolean` |
+| `CarDriver extends Driver` | `int maxItemsPerOrder` | `supportsDelivery(Order, double pickupKm, double deliveryKm): boolean` (total quantities must fit capacity) |
+| `ElectricVehicleDriver extends Driver` | `double remainingRangeKm` | `supportsDelivery(Order, double pickupKm, double deliveryKm): boolean` (range must cover both legs), `getRemainingRangeKm(): double` |
+| `Payment` | `UUID id`, `UUID orderId`, `BigDecimal amount`, `PaymentStatus status` | `getStatus(): PaymentStatus`, `getAmount(): BigDecimal`, `markPaid(): void`, `markFailed(): void` |
+| `PriceBreakdown` | `BigDecimal subtotal`, `BigDecimal deliveryFee`, `BigDecimal surcharge`, `BigDecimal discount`, `BigDecimal total` | `getSubtotal(): BigDecimal`, `getDeliveryFee(): BigDecimal`, `getSurcharge(): BigDecimal`, `getDiscount(): BigDecimal`, `getTotal(): BigDecimal` |
+
+**Domain constructors (key signatures; all fields private):**
+
+```text
+protected User(UUID id, String fullName, String email, String passwordHash)
+Customer(UUID id, String fullName, String email, String passwordHash, String phoneNumber)
+Manager(UUID id, String fullName, String email, String passwordHash)
+Restaurant(UUID id, UUID managerId, String name, GeoLocation location,
+           boolean open, BigDecimal minimumOrderValue, double deliveryRadiusKm, Menu menu)
+Menu(UUID restaurantId, List<MenuItem> items)
+MenuItem(UUID id, String name, BigDecimal price, boolean available)
+protected Order(UUID id, UUID customerId, UUID restaurantId, List<OrderItem> items,
+                DeliveryAddress address, Instant createdAt)
+StandardOrder(UUID id, UUID customerId, UUID restaurantId, List<OrderItem> items,
+              DeliveryAddress address, Instant createdAt)
+ExpressOrder(UUID id, UUID customerId, UUID restaurantId, List<OrderItem> items,
+             DeliveryAddress address, Instant createdAt)
+ScheduledOrder(UUID id, UUID customerId, UUID restaurantId, List<OrderItem> items,
+               DeliveryAddress address, Instant createdAt, Instant scheduledFor)
+OrderItem(UUID menuItemId, String itemNameSnapshot, BigDecimal unitPriceSnapshot, int quantity)
+DeliveryAddress(String street, String city, String details, GeoLocation location)
+GeoLocation(double latitude, double longitude)
+protected Driver(UUID id, String fullName, GeoLocation currentLocation, double averageSpeedKmh)
+BicycleDriver(UUID id, String fullName, GeoLocation location, double speedKmh, double maxDeliveryKm)
+MotorcycleDriver(UUID id, String fullName, GeoLocation location, double speedKmh, double maxDeliveryKm)
+CarDriver(UUID id, String fullName, GeoLocation location, double speedKmh, int maxItemsPerOrder)
+ElectricVehicleDriver(UUID id, String fullName, GeoLocation location, double speedKmh, double remainingRangeKm)
+Payment(UUID id, UUID orderId, BigDecimal amount)
+PriceBreakdown(BigDecimal subtotal, BigDecimal deliveryFee, BigDecimal surcharge, BigDecimal discount)
+```
+
+`Order` starts in `PENDING`; `Driver` starts in `AVAILABLE`; `Payment` starts in `PENDING`; `PriceBreakdown` computes and validates `total`. Validate zero/negative money, invalid coordinates, null IDs, empty lists, and quantities at appropriate boundaries. No public method may mutate a delivered order.
+
+## C. Enums — 3 types
+
+| Enum | Exact constants |
+|---|---|
+| `OrderStatus` | `PENDING`, `CONFIRMED`, `PREPARING`, `READY`, `OUT_FOR_DELIVERY`, `DELIVERED`, `CANCELLED` |
+| `DriverStatus` | `AVAILABLE`, `BUSY` |
+| `PaymentStatus` | `PENDING`, `PAID`, `FAILED` |
+
+## D. Application services — 7 types
+
+Dependency columns describe **constructor-injected collaborators**, not extra fields owned by entities.
+
+| Class | Constructor dependencies | Public API | Core responsibility |
+|---|---|---|---|
+| `AuthenticationService` | `UserRepository` | `login(String email, String password): User` | Check customer/manager credentials; reject invalid login without exposing stored credentials. Password verification should use a team-approved secure hash implementation; never compare plaintext passwords or expose stored hashes. |
+| `CatalogService` | `RestaurantRepository` | `getOpenRestaurants(): List<Restaurant>`, `getAvailableMenuItems(UUID restaurantId): List<MenuItem>` | Hide closed restaurants and unavailable items. |
+| `OrderService` | `UserRepository`, `RestaurantRepository`, `OrderRepository`, `DeliveryPolicyService`, `PricingService`, `OrderEventPublisher`, `Clock` | `placeOrder(Order draft, DynamicPricingStrategy pricingStrategy): Order`, `getOrder(UUID orderId): Order`, `cancelOrder(UUID orderId): void`, `changeStatus(UUID orderId, OrderStatus next): void` | Validate order, catalogue availability, quantities, price snapshots and policy; store order; publish status change only after successful update. |
+| `DeliveryPolicyService` | none | `validate(Order order, Restaurant restaurant): void` | Validate address, restaurant delivery zone, and minimum subtotal; throw on violation. |
+| `DriverAssignmentService` | `OrderRepository`, `DriverRepository`, `RestaurantRepository`, `DriverSelectionStrategy`, `OrderEventPublisher` | `assignDriver(UUID orderId): Driver` | Collect available/eligible drivers, apply selection, update both driver and order, persist, then publish assignment event. |
+| `PricingService` | `DeliveryFeeStrategy`, `Clock` | `calculatePrice(Order order, Restaurant restaurant, DynamicPricingStrategy pricingStrategy): PriceBreakdown` | Compute distance, delivery fee, chosen dynamic pricing adjustment and final bill. Reject a strategy incompatible with an express order. |
+| `PaymentService` | `OrderRepository`, `PaymentProcessor` | `processCash(UUID orderId): Payment` | Create one cash payment for the order total, reject invalid/duplicate payments, persist result in order. Must run before delivery completes under baseline policy. |
+
+**Key placement rule:** The UI collects order details, then `OrderService.placeOrder(...)` verifies every `OrderItem.menuItemId` against the restaurant's current menu, checks availability and quantity, and verifies/derives the price from the authoritative `MenuItem`. A client-provided price snapshot is **never trusted** without checking it against the catalog.
+
+**Key lifecycle rule:** `Order.transitionTo(...)` recognizes only the specified adjacent lifecycle transitions, and `Order.cancel()` only permits cancellation while PENDING. Before `OUT_FOR_DELIVERY`, require an assigned driver; only READY orders can be assigned a driver in this baseline.
+
+**Transaction note:** An in-memory project can coordinate updates sequentially; if SQL is added later, driver assignment and order updates must be atomic to avoid assigning one driver twice.
+
+## E. Strategy Pattern — 13 types
+
+The interface methods below are the contracts; implementations provide the algorithms.
+
+| Type | Private configuration (if any) | Public API |
+|---|---|---|
+| `DriverSelectionStrategy` (interface) | — | `selectDriver(Order order, Restaurant restaurant, List<Driver> eligibleDrivers): Optional<Driver>` |
+| `NearestDriverStrategy` | none | `selectDriver(Order, Restaurant, List<Driver>): Optional<Driver>` — smallest driver-to-restaurant distance |
+| `FastestDriverStrategy` | none | `selectDriver(Order, Restaurant, List<Driver>): Optional<Driver>` — estimated minutes for pickup + delivery using driver speed |
+| `DeliveryFeeStrategy` (interface) | — | `calculateFee(double deliveryDistanceKm): BigDecimal` |
+| `DistanceBasedDeliveryFeeStrategy` | `BigDecimal baseFee`, `BigDecimal feePerKm` | `calculateFee(double deliveryDistanceKm): BigDecimal` |
+| `DynamicPricingStrategy` (interface) | — | `supports(Order order): boolean`, `calculateAdjustment(Order order, BigDecimal subtotal, Instant atTime): BigDecimal` — **signed adjustment** |
+| `NormalPricingStrategy` | none | `supports(Order): boolean`, `calculateAdjustment(Order, BigDecimal, Instant): BigDecimal` — zero |
+| `PeakHourPricingStrategy` | `ZoneId zoneId`, `LocalTime peakStart`, `LocalTime peakEnd`, `BigDecimal surchargeRate` | `supports(Order): boolean`, `calculateAdjustment(Order, BigDecimal, Instant): BigDecimal` — applies only inside configured hours |
+| `ExpressPricingStrategy` | `BigDecimal expressSurcharge` | `supports(Order): boolean` (express only), `calculateAdjustment(Order, BigDecimal, Instant): BigDecimal` — positive express charge |
+| `PromotionalPricingStrategy` | `DiscountStrategy discountStrategy` | `supports(Order): boolean`, `calculateAdjustment(Order, BigDecimal, Instant): BigDecimal` — negative discount, exactly once |
+| `DiscountStrategy` (interface) | — | `calculateDiscount(BigDecimal eligibleSubtotal): BigDecimal` — never negative or above subtotal |
+| `NoDiscountStrategy` | none | `calculateDiscount(BigDecimal): BigDecimal` — zero |
+| `PercentageDiscountStrategy` | `BigDecimal rate` (0–1) | `calculateDiscount(BigDecimal): BigDecimal` |
+
+**Pricing integration contract:** Let `adjustment = dynamicStrategy.calculateAdjustment(...)`. Then `surcharge = max(adjustment, 0)` and `discount = max(-adjustment, 0)`. `PriceBreakdown` computes `subtotal + deliveryFee + surcharge − discount`. Do not add express surcharge in both `ExpressOrder` and `ExpressPricingStrategy`. For this baseline, `supports(order)` on normal/peak/promotional excludes express orders; express requires the express strategy.
+
+## F. Observer Pattern — 5 types
+
+| Type | Private fields / dependencies | Public API |
+|---|---|---|
+| `OrderObserver` (interface) | — | `onStatusChanged(Order order, OrderStatus before, OrderStatus after): void`, `onDriverAssigned(Order order, Driver driver): void` |
+| `OrderEventPublisher` | `List<OrderObserver> observers` | `register(OrderObserver): void`, `unregister(OrderObserver): void`, `publishStatusChanged(Order, OrderStatus before, OrderStatus after): void`, `publishDriverAssigned(Order, Driver): void` |
+| `CustomerNotificationObserver` | `NotificationSender sender` | implements both `OrderObserver` callbacks; sends status and assignment notifications to customer ID |
+| `RestaurantNotificationObserver` | `NotificationSender sender`, `RestaurantRepository restaurants` | implements both callbacks; sends relevant order status notifications to restaurant manager ID |
+| `DriverNotificationObserver` | `NotificationSender sender` | implements both callbacks; sends relevant assignment/status notifications to assigned driver ID |
+
+Observers choose whether a specific event applies to their recipient; the publisher never embeds text formatting or delivery-specific messages. Tests mock `NotificationSender`. Notification failures must not roll back an otherwise valid order transition in this baseline; record/report the failure as appropriate.
+
+## G. External integration ports/adapters — 4 types
+
+| Type | Private fields | Public API |
+|---|---|---|
+| `NotificationSender` (interface) | — | `send(UUID recipientId, String message): void` |
+| `ConsoleNotificationSender` | none | `send(UUID recipientId, String message): void` |
+| `PaymentProcessor` (interface) | — | `process(Payment payment): boolean` |
+| `CashPaymentProcessor` | none | `process(Payment payment): boolean` |
+
+Only **cash** is required. The `PaymentService` owns decisions about valid amounts and state changes; the processor is an interchangeable/mocked integration boundary. No card gateway or real-money integration is implied.
+
+## H. Persistence — 8 types
+
+| Type | Private fields | Public API |
+|---|---|---|
+| `UserRepository` (interface) | — | `findById(UUID): Optional<User>`, `findByEmail(String): Optional<User>`, `save(User): void` |
+| `InMemoryUserRepository` | `Map<UUID, User> users` | implements `UserRepository` |
+| `RestaurantRepository` (interface) | — | `findById(UUID): Optional<Restaurant>`, `findAll(): List<Restaurant>`, `save(Restaurant): void` |
+| `InMemoryRestaurantRepository` | `Map<UUID, Restaurant> restaurants` | implements `RestaurantRepository` |
+| `OrderRepository` (interface) | — | `findById(UUID): Optional<Order>`, `findAll(): List<Order>`, `save(Order): void` |
+| `InMemoryOrderRepository` | `Map<UUID, Order> orders` | implements `OrderRepository` |
+| `DriverRepository` (interface) | — | `findById(UUID): Optional<Driver>`, `findAll(): List<Driver>`, `save(Driver): void` |
+| `InMemoryDriverRepository` | `Map<UUID, Driver> drivers` | implements `DriverRepository` |
+
+Repository methods may be extended if an acceptance test demonstrates a real need. These in-memory implementations do not promise durable storage after the application terminates.
+
+## I. Presentation — 2 types
+
+| Type | Fields/dependencies | Public API |
+|---|---|---|
+| `Main` | none (composition root) | `public static void main(String[] args)` — constructs dependencies, loads seed data, registers observers, launches app |
+| `ConsoleApplication` | `AuthenticationService`, `CatalogService`, `OrderService`, `DriverAssignmentService`, `PaymentService`, input/output handles | `run(): void` — manages console interactions without implementing business rules |
+
+Console UI is a proposed approach: the course document does not mandate a website or GUI.
+
+## J. Relationships for UML class diagram
+
+- **Inheritance:** `User` ⇢ `Customer`, `Manager`; `Order` ⇢ `StandardOrder`, `ExpressOrder`, `ScheduledOrder`; `Driver` ⇢ four driver subclasses.
+- **Composition/ownership:** `Restaurant` (1) contains `Menu` (1); `Menu` (1) contains `MenuItem` (0..*); `Order` (1) contains `OrderItem` (1..*); `Order` (1) contains `DeliveryAddress` (1) and `PriceBreakdown` (0..1); `Order` (1) links to `Payment` (0..1).
+- **Associations by ID:** `Customer` (1) places `Order` (0..*); `Restaurant` (1) receives `Order` (0..*); `Manager` (1) manages `Restaurant` (0..*); `Order` (0..1) references assigned `Driver` (1). These links are stored by `UUID`, not necessarily direct object fields.
+- **Strategies:** `DriverAssignmentService` depends on `DriverSelectionStrategy`; `PricingService` depends on `DeliveryFeeStrategy` and receives a `DynamicPricingStrategy` for each pricing request; `PromotionalPricingStrategy` depends on `DiscountStrategy`.
+- **Observers:** `OrderEventPublisher` holds `OrderObserver` subscribers; 3 notification observers implement it and depend on `NotificationSender`.
+- **Repositories:** application services depend on repository interfaces; the in-memory classes implement those interfaces.
+- **No domain-to-presentation or domain-to-persistence dependencies.**
+
+## K. User-story coverage and primary owners
+
+| Stories | Responsible types | High-value tests |
+|---|---|---|
+| US1.1 | `AuthenticationService`, `UserRepository`, `User` | valid/invalid credentials; customer/manager |
+| US1.2–1.3 | `CatalogService`, `Restaurant`, `Menu`, `MenuItem` | closed restaurant excluded; unavailable item excluded; price correct |
+| US2.1–2.2 | `OrderService`, `Order`, `OrderItem` | PENDING on creation; subtotal; reject empty, invalid quantity, unavailable item |
+| US2.3 | `DeliveryPolicyService`, `Restaurant`, `DeliveryAddress`, `GeoLocation` | outside radius, below minimum, invalid address |
+| US2.4 | `Order`, `OrderService` | PENDING cancellation allowed; PREPARING denied; CANCELLED persisted |
+| US3.1–3.2 | `DriverAssignmentService`, `DriverSelectionStrategy`, driver subtypes | available/eligible only; Busy on assign; no candidate; nearest/fastest |
+| US3.3–3.4 | `OrderEventPublisher`, observers, `NotificationSender` | notify on success, not on failure; assigned/out/delivered messages verified with Mockito |
+| US4.1 | `Order`, `OrderService`, `OrderStatus` | each allowed step; skipped/backward forbidden; Delivered immutable |
+| US4.2–4.3 | `PricingService`, fee/dynamic/discount strategies, `PriceBreakdown` | distance fee, normal/peak/express/promo, rounding, no double adjustment |
+| US4.4 | `PaymentService`, `Payment`, `CashPaymentProcessor` | valid/invalid amount, paid/failed status, duplicate rejected |
+| US5.1–5.2 | order subclasses; `Clock` | standard/express/scheduled behavior; scheduled future time |
+| US5.3–5.4 | driver subclasses | bicycle/motorcycle range, car capacity, EV remaining range |
+
+**Testing baseline:** JUnit 5, Mockito for notification/payment/time dependencies (inject `Clock`), JaCoCo in Maven, GitHub Actions, and SonarQube. Proposed internal target: ≥80% line coverage for core domain/services with meaningful assertions; not stated as a professor-defined threshold. Coverage does not replace negative-path tests.
+
+## L. Unresolved business rules — team must approve before freezing
+
+1. Currency and rounding rules (recommend fixed currency and `BigDecimal` with two-decimal rounding only at clearly defined boundaries).
+2. Minimum order value and whether restaurant minimum is checked on **food subtotal** (recommend yes).
+3. Delivery radius by restaurant; coordinate validity and distance formula (straight-line vs road distance; recommend clearly documented straight-line approximation for the course project).
+4. Base fee, price per kilometre, peak-hour window/timezone and surcharge rate, express surcharge, promotional discount rate.
+5. Vehicle speeds, bicycle/motorcycle distance limits, car max quantity, electric vehicle range consumption.
+6. Whether selected strategies may stack (baseline says **no**, one dynamic pricing strategy per order).
+7. Driver assignment lifecycle point (baseline: READY), notification message templates, and failure-handling/reporting.
+8. Credentials/password hashing approach and sample-data management; never commit real credentials.
+9. UI choice (baseline: console), and whether an actual SQL database or persistent storage is needed.
+10. Whether the professor has separately specified acceptance-test percentages or SonarQube quality gate parameters (assignment PDF gives none).
+
+## M. Definition of done for each implemented class
+
+- Proposed signature and dependency relationships have been reviewed by the team before coding.
+- All relevant acceptance criteria have passing JUnit 5 tests, including invalid inputs and state boundaries.
+- No duplicated business rules, unexpected public setters, circular package dependencies, or unexplained magic numbers.
+- New code goes through a feature branch and Pull Request; a second teammate reviews it; tests and CI pass before merge.
+- One complete class (including all its fields/methods) is documented with Javadoc; UML reflects the **final** code rather than an outdated plan.
+
+**Total:** 20 domain + 3 enums + 7 services + 13 strategy + 5 observer + 4 integration + 8 persistence + 2 presentation = **62 proposed Java types**. No extra Java types are required for this baseline, although the team may approve justified changes.

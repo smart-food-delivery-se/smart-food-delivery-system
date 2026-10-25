@@ -1,0 +1,575 @@
+@startuml
+title Smart Food Delivery Management System - Complete Class Diagram
+left to right direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam classAttributeIconSize 0
+skinparam nodesep 32
+skinparam ranksep 44
+skinparam packageStyle rectangle
+hide empty members
+
+package "domain.enums" {
+  enum DriverStatus #E6F5ED {
+    AVAILABLE
+    BUSY
+  }
+  enum OrderStatus #E6F5ED {
+    PENDING
+    CONFIRMED
+    PREPARING
+    READY
+    OUT_FOR_DELIVERY
+    DELIVERED
+    CANCELLED
+  }
+  enum PaymentStatus #E6F5ED {
+    PENDING
+    PAID
+    FAILED
+  }
+}
+
+package "domain.model" {
+  class BicycleDriver #EAF4FF {
+    - maxDeliveryKm: double
+    --
+    + BicycleDriver(id: UUID, fullName: String, location: GeoLocation, speedKmh: double, maxDeliveryKm: double)
+    + supportsDelivery(order: Order, pickupKm: double, deliveryKm: double): boolean
+  }
+  class CarDriver #EAF4FF {
+    - maxItemsPerOrder: int
+    --
+    + CarDriver(id: UUID, fullName: String, location: GeoLocation, speedKmh: double, maxItemsPerOrder: int)
+    + supportsDelivery(order: Order, pickupKm: double, deliveryKm: double): boolean
+  }
+  class Customer #EAF4FF {
+    - phoneNumber: String
+    --
+    + Customer(id: UUID, fullName: String, email: String, passwordHash: String, phoneNumber: String)
+    + getPhoneNumber(): String
+  }
+  class DeliveryAddress #EAF4FF {
+    - street: String
+    - city: String
+    - details: String
+    - location: GeoLocation
+    --
+    + DeliveryAddress(street: String, city: String, details: String, location: GeoLocation)
+    + isStructurallyValid(): boolean
+    + getLocation(): GeoLocation
+    + getStreet(): String
+    + getCity(): String
+  }
+  abstract class Driver #EAF4FF {
+    - id: UUID
+    - fullName: String
+    - currentLocation: GeoLocation
+    - status: DriverStatus
+    - averageSpeedKmh: double
+    --
+    # Driver(id: UUID, fullName: String, location: GeoLocation, speedKmh: double)
+    + getId(): UUID
+    + getCurrentLocation(): GeoLocation
+    + getStatus(): DriverStatus
+    + isAvailable(): boolean
+    + getAverageSpeedKmh(): double
+    + markBusy(): void
+    + markAvailable(): void
+    + updateLocation(location: GeoLocation): void
+    + {abstract} supportsDelivery(order: Order, pickupKm: double, deliveryKm: double): boolean
+  }
+  class ElectricVehicleDriver #EAF4FF {
+    - remainingRangeKm: double
+    --
+    + ElectricVehicleDriver(id: UUID, fullName: String, location: GeoLocation, speedKmh: double, remainingRangeKm: double)
+    + supportsDelivery(order: Order, pickupKm: double, deliveryKm: double): boolean
+    + getRemainingRangeKm(): double
+  }
+  class ExpressOrder #EAF4FF {
+    + ExpressOrder(id: UUID, customerId: UUID, restaurantId: UUID, items: List<OrderItem>, address: DeliveryAddress, createdAt: Instant)
+    + validateTypeRules(clock: Clock): void
+    + requiresExpressPricing(): boolean
+  }
+  class GeoLocation #EAF4FF {
+    - latitude: double
+    - longitude: double
+    --
+    + GeoLocation(latitude: double, longitude: double)
+    + getLatitude(): double
+    + getLongitude(): double
+    + distanceKmTo(other: GeoLocation): double
+  }
+  class Manager #EAF4FF {
+    + Manager(id: UUID, fullName: String, email: String, passwordHash: String)
+  }
+  class Menu #EAF4FF {
+    - restaurantId: UUID
+    - items: List<MenuItem>
+    --
+    + Menu(restaurantId: UUID, items: List<MenuItem>)
+    + getAvailableItems(): List<MenuItem>
+    + findItem(itemId: UUID): Optional<MenuItem>
+    + getItems(): List<MenuItem>
+  }
+  class MenuItem #EAF4FF {
+    - id: UUID
+    - name: String
+    - price: BigDecimal
+    - available: boolean
+    --
+    + MenuItem(id: UUID, name: String, price: BigDecimal, available: boolean)
+    + isAvailable(): boolean
+    + getPrice(): BigDecimal
+    + getId(): UUID
+    + getName(): String
+    + setAvailability(available: boolean): void
+    + changePrice(price: BigDecimal): void
+  }
+  class MotorcycleDriver #EAF4FF {
+    - maxDeliveryKm: double
+    --
+    + MotorcycleDriver(id: UUID, fullName: String, location: GeoLocation, speedKmh: double, maxDeliveryKm: double)
+    + supportsDelivery(order: Order, pickupKm: double, deliveryKm: double): boolean
+  }
+  abstract class Order #EAF4FF {
+    - id: UUID
+    - customerId: UUID
+    - restaurantId: UUID
+    - items: List<OrderItem>
+    - deliveryAddress: DeliveryAddress
+    - status: OrderStatus
+    - assignedDriverId: UUID [0..1]
+    - priceBreakdown: PriceBreakdown [0..1]
+    - payment: Payment [0..1]
+    - createdAt: Instant
+    --
+    # Order(id: UUID, customerId: UUID, restaurantId: UUID, items: List<OrderItem>, address: DeliveryAddress, createdAt: Instant)
+    + getId(): UUID
+    + getCustomerId(): UUID
+    + getRestaurantId(): UUID
+    + getItems(): List<OrderItem>
+    + getDeliveryAddress(): DeliveryAddress
+    + getStatus(): OrderStatus
+    + getAssignedDriverId(): Optional<UUID>
+    + getPriceBreakdown(): Optional<PriceBreakdown>
+    + getPayment(): Optional<Payment>
+    + getCreatedAt(): Instant
+    + calculateSubtotal(): BigDecimal
+    + transitionTo(next: OrderStatus): void
+    + cancel(): void
+    + assignDriver(driverId: UUID): void
+    + setPriceBreakdown(priceBreakdown: PriceBreakdown): void
+    + attachPayment(payment: Payment): void
+    + {abstract} validateTypeRules(clock: Clock): void
+    + {abstract} requiresExpressPricing(): boolean
+  }
+  class OrderItem #EAF4FF {
+    - menuItemId: UUID
+    - itemNameSnapshot: String
+    - unitPriceSnapshot: BigDecimal
+    - quantity: int
+    --
+    + OrderItem(menuItemId: UUID, itemNameSnapshot: String, unitPriceSnapshot: BigDecimal, quantity: int)
+    + getMenuItemId(): UUID
+    + getQuantity(): int
+    + getUnitPriceSnapshot(): BigDecimal
+    + getLineTotal(): BigDecimal
+  }
+  class Payment #EAF4FF {
+    - id: UUID
+    - orderId: UUID
+    - amount: BigDecimal
+    - status: PaymentStatus
+    --
+    + Payment(id: UUID, orderId: UUID, amount: BigDecimal)
+    + getStatus(): PaymentStatus
+    + getAmount(): BigDecimal
+    + markPaid(): void
+    + markFailed(): void
+  }
+  class PriceBreakdown #EAF4FF {
+    - subtotal: BigDecimal
+    - deliveryFee: BigDecimal
+    - surcharge: BigDecimal
+    - discount: BigDecimal
+    - total: BigDecimal
+    --
+    + PriceBreakdown(subtotal: BigDecimal, deliveryFee: BigDecimal, surcharge: BigDecimal, discount: BigDecimal)
+    + getSubtotal(): BigDecimal
+    + getDeliveryFee(): BigDecimal
+    + getSurcharge(): BigDecimal
+    + getDiscount(): BigDecimal
+    + getTotal(): BigDecimal
+  }
+  class Restaurant #EAF4FF {
+    - id: UUID
+    - managerId: UUID
+    - name: String
+    - location: GeoLocation
+    - open: boolean
+    - minimumOrderValue: BigDecimal
+    - deliveryRadiusKm: double
+    - menu: Menu
+    --
+    + Restaurant(id: UUID, managerId: UUID, name: String, location: GeoLocation, open: boolean, minimumOrderValue: BigDecimal, deliveryRadiusKm: double, menu: Menu)
+    + isOpen(): boolean
+    + setOpen(open: boolean): void
+    + isInDeliveryZone(address: DeliveryAddress): boolean
+    + getMenu(): Menu
+    + getId(): UUID
+    + getManagerId(): UUID
+    + getLocation(): GeoLocation
+    + getMinimumOrderValue(): BigDecimal
+  }
+  class ScheduledOrder #EAF4FF {
+    - scheduledFor: Instant
+    --
+    + ScheduledOrder(id: UUID, customerId: UUID, restaurantId: UUID, items: List<OrderItem>, address: DeliveryAddress, createdAt: Instant, scheduledFor: Instant)
+    + getScheduledFor(): Instant
+    + validateTypeRules(clock: Clock): void
+    + requiresExpressPricing(): boolean
+  }
+  class StandardOrder #EAF4FF {
+    + StandardOrder(id: UUID, customerId: UUID, restaurantId: UUID, items: List<OrderItem>, address: DeliveryAddress, createdAt: Instant)
+    + validateTypeRules(clock: Clock): void
+    + requiresExpressPricing(): boolean
+  }
+  abstract class User #EAF4FF {
+    - id: UUID
+    - fullName: String
+    - email: String
+    - passwordHash: String
+    --
+    # User(id: UUID, fullName: String, email: String, passwordHash: String)
+    + getId(): UUID
+    + getFullName(): String
+    + getEmail(): String
+    + matchesPassword(candidate: String): boolean
+  }
+}
+
+package "integration" {
+  class CashPaymentProcessor #FDECEC {
+    + process(payment: Payment): boolean
+  }
+  class ConsoleNotificationSender #FDECEC {
+    + send(recipientId: UUID, message: String): void
+  }
+  interface NotificationSender #FDECEC {
+    + send(recipientId: UUID, message: String): void
+  }
+  interface PaymentProcessor #FDECEC {
+    + process(payment: Payment): boolean
+  }
+}
+
+package "observer" {
+  class CustomerNotificationObserver #E9F7F4 {
+    - sender: NotificationSender
+    --
+    + onStatusChanged(order: Order, before: OrderStatus, after: OrderStatus): void
+    + onDriverAssigned(order: Order, driver: Driver): void
+  }
+  class DriverNotificationObserver #E9F7F4 {
+    - sender: NotificationSender
+    --
+    + onStatusChanged(order: Order, before: OrderStatus, after: OrderStatus): void
+    + onDriverAssigned(order: Order, driver: Driver): void
+  }
+  class OrderEventPublisher #E9F7F4 {
+    - observers: List<OrderObserver>
+    --
+    + register(observer: OrderObserver): void
+    + unregister(observer: OrderObserver): void
+    + publishStatusChanged(order: Order, before: OrderStatus, after: OrderStatus): void
+    + publishDriverAssigned(order: Order, driver: Driver): void
+  }
+  interface OrderObserver #E9F7F4 {
+    + onStatusChanged(order: Order, before: OrderStatus, after: OrderStatus): void
+    + onDriverAssigned(order: Order, driver: Driver): void
+  }
+  class RestaurantNotificationObserver #E9F7F4 {
+    - sender: NotificationSender
+    - restaurants: RestaurantRepository
+    --
+    + onStatusChanged(order: Order, before: OrderStatus, after: OrderStatus): void
+    + onDriverAssigned(order: Order, driver: Driver): void
+  }
+}
+
+package "presentation" {
+  class ConsoleApplication #F4F4F4 {
+    - authentication: AuthenticationService
+    - catalog: CatalogService
+    - orders: OrderService
+    - driverAssignment: DriverAssignmentService
+    - payments: PaymentService
+    - input/output: console handles
+    --
+    + run(): void
+  }
+  class Main #F4F4F4 {
+    + {static} main(args: String[]): void
+  }
+}
+
+package "repository" {
+  interface DriverRepository #EDEFF9 {
+    + findById(id: UUID): Optional<Driver>
+    + findAll(): List<Driver>
+    + save(driver: Driver): void
+  }
+  interface OrderRepository #EDEFF9 {
+    + findById(id: UUID): Optional<Order>
+    + findAll(): List<Order>
+    + save(order: Order): void
+  }
+  interface RestaurantRepository #EDEFF9 {
+    + findById(id: UUID): Optional<Restaurant>
+    + findAll(): List<Restaurant>
+    + save(restaurant: Restaurant): void
+  }
+  interface UserRepository #EDEFF9 {
+    + findById(id: UUID): Optional<User>
+    + findByEmail(email: String): Optional<User>
+    + save(user: User): void
+  }
+}
+
+package "repository.memory" {
+  class InMemoryDriverRepository #EDEFF9 {
+    - drivers: Map<UUID, Driver>
+    --
+    + findById(id: UUID): Optional<Driver>
+    + findAll(): List<Driver>
+    + save(driver: Driver): void
+  }
+  class InMemoryOrderRepository #EDEFF9 {
+    - orders: Map<UUID, Order>
+    --
+    + findById(id: UUID): Optional<Order>
+    + findAll(): List<Order>
+    + save(order: Order): void
+  }
+  class InMemoryRestaurantRepository #EDEFF9 {
+    - restaurants: Map<UUID, Restaurant>
+    --
+    + findById(id: UUID): Optional<Restaurant>
+    + findAll(): List<Restaurant>
+    + save(restaurant: Restaurant): void
+  }
+  class InMemoryUserRepository #EDEFF9 {
+    - users: Map<UUID, User>
+    --
+    + findById(id: UUID): Optional<User>
+    + findByEmail(email: String): Optional<User>
+    + save(user: User): void
+  }
+}
+
+package "service" {
+  class AuthenticationService #FFF1DB {
+    - users: UserRepository
+    --
+    + login(email: String, password: String): User
+  }
+  class CatalogService #FFF1DB {
+    - restaurants: RestaurantRepository
+    --
+    + getOpenRestaurants(): List<Restaurant>
+    + getAvailableMenuItems(restaurantId: UUID): List<MenuItem>
+  }
+  class DeliveryPolicyService #FFF1DB {
+    + validate(order: Order, restaurant: Restaurant): void
+  }
+  class DriverAssignmentService #FFF1DB {
+    - orders: OrderRepository
+    - drivers: DriverRepository
+    - restaurants: RestaurantRepository
+    - selection: DriverSelectionStrategy
+    - events: OrderEventPublisher
+    --
+    + assignDriver(orderId: UUID): Driver
+  }
+  class OrderService #FFF1DB {
+    - users: UserRepository
+    - restaurants: RestaurantRepository
+    - orders: OrderRepository
+    - deliveryPolicy: DeliveryPolicyService
+    - pricing: PricingService
+    - events: OrderEventPublisher
+    - clock: Clock
+    --
+    + placeOrder(draft: Order, pricingStrategy: DynamicPricingStrategy): Order
+    + getOrder(orderId: UUID): Order
+    + cancelOrder(orderId: UUID): void
+    + changeStatus(orderId: UUID, next: OrderStatus): void
+  }
+  class PaymentService #FFF1DB {
+    - orders: OrderRepository
+    - processor: PaymentProcessor
+    --
+    + processCash(orderId: UUID): Payment
+  }
+  class PricingService #FFF1DB {
+    - deliveryFeeStrategy: DeliveryFeeStrategy
+    - clock: Clock
+    --
+    + calculatePrice(order: Order, restaurant: Restaurant, pricingStrategy: DynamicPricingStrategy): PriceBreakdown
+  }
+}
+
+package "strategy.delivery" {
+  interface DeliveryFeeStrategy #F2E9FF {
+    + calculateFee(deliveryDistanceKm: double): BigDecimal
+  }
+  class DistanceBasedDeliveryFeeStrategy #F2E9FF {
+    - baseFee: BigDecimal
+    - feePerKm: BigDecimal
+    --
+    + calculateFee(deliveryDistanceKm: double): BigDecimal
+  }
+}
+
+package "strategy.discount" {
+  interface DiscountStrategy #F2E9FF {
+    + calculateDiscount(eligibleSubtotal: BigDecimal): BigDecimal
+  }
+  class NoDiscountStrategy #F2E9FF {
+    + calculateDiscount(eligibleSubtotal: BigDecimal): BigDecimal
+  }
+  class PercentageDiscountStrategy #F2E9FF {
+    - rate: BigDecimal
+    --
+    + calculateDiscount(eligibleSubtotal: BigDecimal): BigDecimal
+  }
+}
+
+package "strategy.driver" {
+  interface DriverSelectionStrategy #F2E9FF {
+    + selectDriver(order: Order, restaurant: Restaurant, eligibleDrivers: List<Driver>): Optional<Driver>
+  }
+  class FastestDriverStrategy #F2E9FF {
+    + selectDriver(order: Order, restaurant: Restaurant, eligibleDrivers: List<Driver>): Optional<Driver>
+  }
+  class NearestDriverStrategy #F2E9FF {
+    + selectDriver(order: Order, restaurant: Restaurant, eligibleDrivers: List<Driver>): Optional<Driver>
+  }
+}
+
+package "strategy.pricing" {
+  interface DynamicPricingStrategy #F2E9FF {
+    + supports(order: Order): boolean
+    + calculateAdjustment(order: Order, subtotal: BigDecimal, atTime: Instant): BigDecimal
+  }
+  class ExpressPricingStrategy #F2E9FF {
+    - expressSurcharge: BigDecimal
+    --
+    + supports(order: Order): boolean
+    + calculateAdjustment(order: Order, subtotal: BigDecimal, atTime: Instant): BigDecimal
+  }
+  class NormalPricingStrategy #F2E9FF {
+    + supports(order: Order): boolean
+    + calculateAdjustment(order: Order, subtotal: BigDecimal, atTime: Instant): BigDecimal
+  }
+  class PeakHourPricingStrategy #F2E9FF {
+    - zoneId: ZoneId
+    - peakStart: LocalTime
+    - peakEnd: LocalTime
+    - surchargeRate: BigDecimal
+    --
+    + supports(order: Order): boolean
+    + calculateAdjustment(order: Order, subtotal: BigDecimal, atTime: Instant): BigDecimal
+  }
+  class PromotionalPricingStrategy #F2E9FF {
+    - discountStrategy: DiscountStrategy
+    --
+    + supports(order: Order): boolean
+    + calculateAdjustment(order: Order, subtotal: BigDecimal, atTime: Instant): BigDecimal
+  }
+}
+
+User <|-- Customer
+User <|-- Manager
+Order <|-- StandardOrder
+Order <|-- ExpressOrder
+Order <|-- ScheduledOrder
+Driver <|-- BicycleDriver
+Driver <|-- MotorcycleDriver
+Driver <|-- CarDriver
+Driver <|-- ElectricVehicleDriver
+DriverSelectionStrategy <|.. NearestDriverStrategy
+DriverSelectionStrategy <|.. FastestDriverStrategy
+DeliveryFeeStrategy <|.. DistanceBasedDeliveryFeeStrategy
+DynamicPricingStrategy <|.. NormalPricingStrategy
+DynamicPricingStrategy <|.. PeakHourPricingStrategy
+DynamicPricingStrategy <|.. ExpressPricingStrategy
+DynamicPricingStrategy <|.. PromotionalPricingStrategy
+DiscountStrategy <|.. NoDiscountStrategy
+DiscountStrategy <|.. PercentageDiscountStrategy
+OrderObserver <|.. CustomerNotificationObserver
+OrderObserver <|.. RestaurantNotificationObserver
+OrderObserver <|.. DriverNotificationObserver
+NotificationSender <|.. ConsoleNotificationSender
+PaymentProcessor <|.. CashPaymentProcessor
+UserRepository <|.. InMemoryUserRepository
+RestaurantRepository <|.. InMemoryRestaurantRepository
+OrderRepository <|.. InMemoryOrderRepository
+DriverRepository <|.. InMemoryDriverRepository
+Restaurant "1" *-- "1" Menu : owns
+Menu "1" *-- "0..*" MenuItem : contains
+Order "1" *-- "1..*" OrderItem : contains
+Order "1" *-- "1" DeliveryAddress : destination
+Order "1" *-- "0..1" PriceBreakdown : bill
+Order "1" o-- "0..1" Payment : payment
+Customer "1" .. "0..*" Order : places [customerId]
+Restaurant "1" .. "0..*" Order : receives [restaurantId]
+Manager "1" .. "0..*" Restaurant : manages [managerId]
+Order "0..*" .. "0..1" Driver : assigned [driverId]
+Restaurant "1" --> "1" GeoLocation : location
+DeliveryAddress "1" --> "1" GeoLocation : location
+Driver "1" --> "1" GeoLocation : current location
+Order --> OrderStatus : state
+Driver --> DriverStatus : state
+Payment --> PaymentStatus : state
+AuthenticationService ..> UserRepository : uses
+CatalogService ..> RestaurantRepository : uses
+OrderService ..> UserRepository : uses
+OrderService ..> RestaurantRepository : uses
+OrderService ..> OrderRepository : uses
+OrderService ..> DeliveryPolicyService : validates
+OrderService ..> PricingService : prices
+OrderService ..> OrderEventPublisher : publishes
+OrderService ..> DynamicPricingStrategy : selects per order
+DriverAssignmentService ..> OrderRepository : uses
+DriverAssignmentService ..> DriverRepository : uses
+DriverAssignmentService ..> RestaurantRepository : uses
+DriverAssignmentService ..> DriverSelectionStrategy : selects
+DriverAssignmentService ..> OrderEventPublisher : publishes
+PricingService ..> DeliveryFeeStrategy : fee
+PricingService ..> DynamicPricingStrategy : adjustment per call
+PaymentService ..> OrderRepository : uses
+PaymentService ..> PaymentProcessor : processes
+PromotionalPricingStrategy ..> DiscountStrategy : delegates
+OrderEventPublisher ..> OrderObserver : subscribers
+CustomerNotificationObserver ..> NotificationSender : sends
+RestaurantNotificationObserver ..> NotificationSender : sends
+RestaurantNotificationObserver ..> RestaurantRepository : look up manager
+DriverNotificationObserver ..> NotificationSender : sends
+ConsoleApplication ..> AuthenticationService : calls
+ConsoleApplication ..> CatalogService : calls
+ConsoleApplication ..> OrderService : calls
+ConsoleApplication ..> DriverAssignmentService : calls
+ConsoleApplication ..> PaymentService : calls
+Main ..> ConsoleApplication : starts
+
+note bottom of Order
+  Lifecycle: PENDING -> CONFIRMED -> PREPARING -> READY
+    -> OUT_FOR_DELIVERY -> DELIVERED
+  Cancel only from PENDING; must assign driver before OUT_FOR_DELIVERY
+  Persist successfully before notifying observers
+end note
+
+@enduml
