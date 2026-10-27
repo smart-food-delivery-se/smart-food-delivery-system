@@ -1,11 +1,11 @@
 package com.smartfooddelivery.domain.model;
 
 public class GeoLocation {
-    
+
     private static final double EARTH_RADIUS_KM = 6371.0088;
-    
+
     private final double latitude;
-    
+
     private final double longitude;
 
     public GeoLocation(double latitude, double longitude) {
