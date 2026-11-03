@@ -191,6 +191,20 @@ The interface methods below are the contracts; implementations provide the algor
 
 Observers choose whether a specific event applies to their recipient; the publisher never embeds text formatting or delivery-specific messages. Tests mock `NotificationSender`. Notification failures must not roll back an otherwise valid order transition in this baseline; record/report the failure as appropriate.
 
+### Notification Policy v1.0 — team approved
+
+- Notify the customer identified by `order.getCustomerId()` on every successful status change (including OUT_FOR_DELIVERY, DELIVERED, and CANCELLED), and on driver assignment.
+- Notify the restaurant manager when the order becomes CONFIRMED, PREPARING, READY, or CANCELLED. Resolve the restaurant through `RestaurantRepository.findById(order.getRestaurantId())`, then use its manager ID; never substitute the restaurant ID for the manager ID.
+- Notify only the assigned driver on assignment, OUT_FOR_DELIVERY, and DELIVERED. Resolve status-event recipients from the order's assigned driver ID. Assignment callbacks must receive the driver whose ID is stored on the order.
+- Services publish only after the corresponding business update and persistence succeed. The publisher does not modify domain state, persist changes, or reproduce the order lifecycle transition table.
+- Reject null event arguments, unchanged status pairs, a new status that differs from the order's current status, and assignment events whose driver differs from the order's stored assignment, with `IllegalArgumentException`. Concrete callbacks reuse this validation.
+- Register observers without duplicates (using equality); unregistering an absent observer is a no-op. Reject null registration/removal arguments. Keep the observer collection private.
+- Publish synchronously in registration order using an observer snapshot. Registration changes during a callback affect subsequent publications; the current publication retains its initial snapshot. No concurrency framework is introduced.
+- Catch each observer's `RuntimeException`, report it with `java.util.logging.Logger` at WARNING level, and continue notifying the remaining observers. Do not rethrow notification failures to undo or report failure of an already-successful business operation.
+- Messages use order/status/driver identifiers and necessary event text, without customer contact details or credentials. Notification output is delegated to `NotificationSender`.
+- **T14 dependency completion authorized:** `Restaurant`, `RestaurantRepository`, and `RestaurantNotificationObserver` are implemented together with the required `Menu` domain dependency, using the existing `MenuItem`. No in-memory restaurant repository or catalog service is introduced. Restaurant identity, manager, name, location, and menu are required; minimum order value is nonnegative and the configurable radius is finite and nonnegative. The zone check delegates to the existing `GeoLocation.distanceKmTo` and includes the configured radius boundary; it does not validate address text or enforce order minimums. Menu defensively copies its item list and exposes unmodifiable collections through its approved API.
+- For relevant manager notifications, a missing restaurant or a repository result with the wrong restaurant ID raises `IllegalStateException`. Sender and repository failures propagate to the publisher, which logs them and continues with other observers. Irrelevant status events and validated assignment events do not trigger a restaurant lookup or manager notification.
+
 ## G. External integration ports/adapters — 4 types
 
 | Type | Private fields | Public API |
@@ -263,7 +277,7 @@ Console UI is a proposed approach: the course document does not mandate a websit
 4. Deployment values for the configurable base fee and price per kilometre remain open; the delivery-fee formula and validation are approved in Delivery Pricing Policy v1.0 above. Actual peak-hour window/timezone, surcharge rate, express surcharge, and promotional discount rate remain configurable deployment choices; their validation, calculation, and interval semantics are approved in the T13 policy above.
 5. Vehicle speeds, bicycle/motorcycle distance limits, car max quantity, electric vehicle range consumption.
 6. Whether selected strategies may stack (baseline says **no**, one dynamic pricing strategy per order).
-7. Driver assignment lifecycle point (baseline: READY), notification message templates, and failure-handling/reporting.
+7. Driver assignment lifecycle point remains the READY baseline. Notification targeting and failure reporting are approved in Notification Policy v1.0 above; all notification types and the restaurant observer's domain/interface dependencies are implemented. Service integration and the concrete restaurant repository remain separate tasks.
 8. Credentials/password hashing approach and sample-data management; never commit real credentials.
 9. UI choice (baseline: console), and whether an actual SQL database or persistent storage is needed.
 10. Whether the professor has separately specified acceptance-test percentages or SonarQube quality gate parameters (assignment PDF gives none).
