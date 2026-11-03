@@ -150,6 +150,19 @@ The interface methods below are the contracts; implementations provide the algor
 
 **Pricing integration contract:** Let `adjustment = dynamicStrategy.calculateAdjustment(...)`. Then `surcharge = max(adjustment, 0)` and `discount = max(-adjustment, 0)`. `PriceBreakdown` computes `subtotal + deliveryFee + surcharge − discount`. Do not add express surcharge in both `ExpressOrder` and `ExpressPricingStrategy`. For this baseline, `supports(order)` on normal/peak/promotional excludes express orders; express requires the express strategy.
 
+### Delivery Pricing Policy v1.0 — team approved
+
+- Delivery fee = `baseFee + (feePerKm × deliveryDistanceKm)`, using restaurant-to-customer distance in kilometres.
+- Configure both rates through `DistanceBasedDeliveryFeeStrategy(BigDecimal baseFee, BigDecimal feePerKm)`; no default rates are prescribed.
+- Both rates must be non-null and nonnegative; zero rates are valid. Reject invalid rates with `IllegalArgumentException`.
+- Distance must be finite and nonnegative. Reject negative values, NaN, and either infinity with `IllegalArgumentException`. No maximum delivery distance is imposed by this fee strategy.
+- Zero distance charges the configured base fee, subject to final monetary rounding.
+- Use `BigDecimal` for monetary calculations. Convert the validated distance with `BigDecimal.valueOf(double)`.
+- Finalized monetary results use **two decimal places** and **`RoundingMode.HALF_UP`**. Preserve configured rates and intermediate calculations without rounding; `calculateFee(double deliveryDistanceKm)` rounds only after multiplying the rate by the distance and adding the base fee.
+- Preserve the existing `DeliveryFeeStrategy.calculateFee(double deliveryDistanceKm): BigDecimal` contract. This strategy calculates delivery fees only; dynamic surcharges and promotional discounts remain separate responsibilities.
+
+**Current integration limitation:** `PriceBreakdown` retains exact components and an exact derived total. It does not currently finalize the bill to two decimal places. Bill-finalization integration is outside the delivery-fee implementation task.
+
 ## F. Observer Pattern — 5 types
 
 | Type | Private fields / dependencies | Public API |
@@ -228,10 +241,10 @@ Console UI is a proposed approach: the course document does not mandate a websit
 
 ## L. Unresolved business rules — team must approve before freezing
 
-1. Currency and rounding rules (recommend fixed currency and `BigDecimal` with two-decimal rounding only at clearly defined boundaries).
+1. Currency identity and bill-finalization integration remain open. Finalized monetary results use two decimal places and `RoundingMode.HALF_UP` under approved Delivery Pricing Policy v1.0 above.
 2. Minimum order value and whether restaurant minimum is checked on **food subtotal** (recommend yes).
 3. Delivery radius by restaurant; coordinate validity and distance formula (straight-line vs road distance; recommend clearly documented straight-line approximation for the course project).
-4. Base fee, price per kilometre, peak-hour window/timezone and surcharge rate, express surcharge, promotional discount rate.
+4. Deployment values for the configurable base fee and price per kilometre remain open; the delivery-fee formula and validation are approved in Delivery Pricing Policy v1.0 above. Peak-hour window/timezone and surcharge rate, express surcharge, and promotional discount rate remain open.
 5. Vehicle speeds, bicycle/motorcycle distance limits, car max quantity, electric vehicle range consumption.
 6. Whether selected strategies may stack (baseline says **no**, one dynamic pricing strategy per order).
 7. Driver assignment lifecycle point (baseline: READY), notification message templates, and failure-handling/reporting.
