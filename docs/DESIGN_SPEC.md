@@ -163,6 +163,22 @@ The interface methods below are the contracts; implementations provide the algor
 
 **Current integration limitation:** `PriceBreakdown` retains exact components and an exact derived total. It does not currently finalize the bill to two decimal places. Bill-finalization integration is outside the delivery-fee implementation task.
 
+### T13 Dynamic Pricing and Discount Policy — team approved
+
+- Preserve the Strategy interfaces and public method signatures listed above. Implementations calculate amounts without mutating an order or applying amounts to an existing bill.
+- Normal, peak-hour, and promotional pricing support orders for which `requiresExpressPricing()` is false; express pricing supports orders for which it is true. `supports(null)` returns false. Adjustment calculations reject null/incompatible orders, null or negative subtotals, and null pricing instants with `IllegalArgumentException`.
+- Normal pricing returns `0.00`. Express pricing returns the configured non-null, nonnegative express surcharge, finalized to two decimal places with `RoundingMode.HALF_UP`.
+- Configure peak pricing through `PeakHourPricingStrategy(ZoneId zoneId, LocalTime peakStart, LocalTime peakEnd, BigDecimal surchargeRate)`. All parameters are required. The surcharge rate is nonnegative, may be zero, and has no arbitrary maximum.
+- Peak start is inclusive and peak end is exclusive. Intervals crossing midnight are supported; equal start/end times are invalid. Evaluate the supplied `Instant` in the configured `ZoneId`, using local wall time, including during daylight-saving overlaps. Never consult the system's current time.
+- Inside the interval, the peak adjustment is `subtotal × surchargeRate`; outside it, the adjustment is `0.00`. Keep multiplication exact and finalize only the resulting adjustment to two decimals with `HALF_UP`.
+- Configure percentage discounts through `PercentageDiscountStrategy(BigDecimal rate)`. Reject null rates and rates outside the inclusive range [0, 1].
+- Percentage-discount subtotals must be non-null, nonnegative, and exactly representable in cents without discarding nonzero fractional digits. Accept trailing zeros (`10.0000`); reject fractional cents (`0.005`), even when the rate is zero. Do not round invalid input into validity.
+- Calculate the percentage discount as `eligibleSubtotal × rate`, then round once to two decimals with `HALF_UP`. Cent-representable subtotals and the rate bound ensure the result never exceeds the eligible subtotal.
+- `NoDiscountStrategy` accepts any non-null, nonnegative subtotal and returns `0.00`.
+- Configure promotions through `PromotionalPricingStrategy(DiscountStrategy discountStrategy)` with a non-null calculator. Delegate once per calculation, preserve the selected calculator's subtotal restrictions, and negate its finalized discount. Reject null, negative, over-subtotal, or fractional-cent calculator results with `IllegalStateException` rather than silently correcting them.
+- No strategy accumulates adjustments or discounts across calls. The caller selects one dynamic strategy per order and includes its signed result exactly once in `total = subtotal + deliveryFee + surcharge − discount`; no automatic stacking or additional express charge is introduced. Enforcing this when placing/pricing orders belongs to the future `PricingService` integration (T15).
+- These policies define configurable behavior, not default peak hours, time zones, rates, or surcharges. `Order`, `ExpressOrder`, and `PriceBreakdown` remain unchanged by T13.
+
 ## F. Observer Pattern — 5 types
 
 | Type | Private fields / dependencies | Public API |
@@ -244,7 +260,7 @@ Console UI is a proposed approach: the course document does not mandate a websit
 1. Currency identity and bill-finalization integration remain open. Finalized monetary results use two decimal places and `RoundingMode.HALF_UP` under approved Delivery Pricing Policy v1.0 above.
 2. Minimum order value and whether restaurant minimum is checked on **food subtotal** (recommend yes).
 3. Delivery radius by restaurant; coordinate validity and distance formula (straight-line vs road distance; recommend clearly documented straight-line approximation for the course project).
-4. Deployment values for the configurable base fee and price per kilometre remain open; the delivery-fee formula and validation are approved in Delivery Pricing Policy v1.0 above. Peak-hour window/timezone and surcharge rate, express surcharge, and promotional discount rate remain open.
+4. Deployment values for the configurable base fee and price per kilometre remain open; the delivery-fee formula and validation are approved in Delivery Pricing Policy v1.0 above. Actual peak-hour window/timezone, surcharge rate, express surcharge, and promotional discount rate remain configurable deployment choices; their validation, calculation, and interval semantics are approved in the T13 policy above.
 5. Vehicle speeds, bicycle/motorcycle distance limits, car max quantity, electric vehicle range consumption.
 6. Whether selected strategies may stack (baseline says **no**, one dynamic pricing strategy per order).
 7. Driver assignment lifecycle point (baseline: READY), notification message templates, and failure-handling/reporting.
