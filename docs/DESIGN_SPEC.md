@@ -161,7 +161,7 @@ The interface methods below are the contracts; implementations provide the algor
 - Finalized monetary results use **two decimal places** and **`RoundingMode.HALF_UP`**. Preserve configured rates and intermediate calculations without rounding; `calculateFee(double deliveryDistanceKm)` rounds only after multiplying the rate by the distance and adding the base fee.
 - Preserve the existing `DeliveryFeeStrategy.calculateFee(double deliveryDistanceKm): BigDecimal` contract. This strategy calculates delivery fees only; dynamic surcharges and promotional discounts remain separate responsibilities.
 
-**Current integration limitation:** `PriceBreakdown` retains exact components and an exact derived total. It does not currently finalize the bill to two decimal places. Bill-finalization integration is outside the delivery-fee implementation task.
+**Bill finalization:** `PriceBreakdown` retains exact components and an exact derived total. T15 `PricingService` supplies finalized two-decimal components, so the resulting total has two decimal places without changing the value object's public API or arithmetic.
 
 ### T13 Dynamic Pricing and Discount Policy — team approved
 
@@ -176,8 +176,26 @@ The interface methods below are the contracts; implementations provide the algor
 - Calculate the percentage discount as `eligibleSubtotal × rate`, then round once to two decimals with `HALF_UP`. Cent-representable subtotals and the rate bound ensure the result never exceeds the eligible subtotal.
 - `NoDiscountStrategy` accepts any non-null, nonnegative subtotal and returns `0.00`.
 - Configure promotions through `PromotionalPricingStrategy(DiscountStrategy discountStrategy)` with a non-null calculator. Delegate once per calculation, preserve the selected calculator's subtotal restrictions, and negate its finalized discount. Reject null, negative, over-subtotal, or fractional-cent calculator results with `IllegalStateException` rather than silently correcting them.
-- No strategy accumulates adjustments or discounts across calls. The caller selects one dynamic strategy per order and includes its signed result exactly once in `total = subtotal + deliveryFee + surcharge − discount`; no automatic stacking or additional express charge is introduced. Enforcing this when placing/pricing orders belongs to the future `PricingService` integration (T15).
+- No strategy accumulates adjustments or discounts across calls. The caller selects one dynamic strategy per order and includes its signed result exactly once in `total = subtotal + deliveryFee + surcharge − discount`; no automatic stacking or additional express charge is introduced. T15 `PricingService` coordinates this calculation; order placement remains a separate integration task.
 - These policies define configurable behavior, not default peak hours, time zones, rates, or surcharges. `Order`, `ExpressOrder`, and `PriceBreakdown` remain unchanged by T13.
+
+### T15 Pricing and Payment Coordination — approved completion policy
+
+- `PricingService(DeliveryFeeStrategy, Clock)` sums recorded item line totals exactly through `Order.calculateSubtotal()`, then finalizes the completed food subtotal once to two decimals with `HALF_UP`. Individual item prices and line totals are not rounded prematurely. The finalized subtotal is passed to the selected dynamic strategy; direct calls to percentage-discount strategies still reject fractional-cent input.
+- Require matching order/restaurant identifiers and a delivery location. Check the selected strategy's `supports(order)` contract before calculating. Use restaurant-to-customer distance for the configured delivery fee, and supply the injected clock's instant to exactly one adjustment calculation.
+- Reject null/negative monetary results before rounding, null adjustments, and discounts above the eligible subtotal. Finalize bill components to two decimals with `HALF_UP`; split the signed adjustment into surcharge or discount exactly once. Return a new `PriceBreakdown` without modifying or persisting the order.
+- `Order.getPriceBreakdown()` and `Order.getPayment()` return empty optionals until attached. `setPriceBreakdown` rejects null, delivered orders, and pricing changes after a payment is attached. `attachPayment` rejects null, delivered orders, duplicate payments, and payments belonging to another order. Existing lifecycle transitions remain unchanged.
+- Payment ownership is checked through a package-private helper on `Payment`; its existing public API is preserved.
+- `PaymentService(OrderRepository, PaymentProcessor).processCash(UUID)` retrieves an existing order, rejects delivered orders, duplicate requests, missing pricing, nonpositive totals, and totals not already representable in cents. It creates one PENDING payment for the finalized order total.
+- Processor acceptance (`true`) leaves the payment PENDING. Rejection (`false`) marks it FAILED. Attach the resulting payment and save the order once. Processor exceptions propagate before attachment or persistence; processors must not change the payment status themselves. No uncollected cash is marked PAID.
+- Cash-collection confirmation has no approved `PaymentService` method and remains a later integration concern. No additional public collection method or payment method is introduced. Repository persistence failures propagate; no transactional or concurrent-request guarantees are added by this sequential in-memory baseline.
+
+### T16 Driver Selection — team approved
+
+- Preserve `DriverSelectionStrategy.selectDriver(Order, Restaurant, List<Driver>): Optional<Driver>`. Both strategies validate required inputs and rank only the supplied candidates; they do not filter availability/eligibility, assign drivers, modify domain state, persist, or publish notifications.
+- `NearestDriverStrategy` selects the minimum driver-to-restaurant pickup distance using `GeoLocation.distanceKmTo` in one pass without sorting.
+- `FastestDriverStrategy` calculates the restaurant-to-customer delivery distance once, then calculates each candidate's `ETA_minutes = ((pickupKm + deliveryKm) / averageSpeedKmh) * 60`. Use the same positive, finite configured speed for both legs; exclude preparation, waiting, and traffic delays. Reject invalid route calculations or non-finite estimated times.
+- Both strategies return `Optional.empty()` for an empty candidate list and retain the first candidate in the supplied list on equal distances or equal ETAs. No tolerance or additional tie-breaker is introduced.
 
 ## F. Observer Pattern — 5 types
 
@@ -271,7 +289,7 @@ Console UI is a proposed approach: the course document does not mandate a websit
 
 ## L. Unresolved business rules — team must approve before freezing
 
-1. Currency identity and bill-finalization integration remain open. Finalized monetary results use two decimal places and `RoundingMode.HALF_UP` under approved Delivery Pricing Policy v1.0 above.
+1. Currency identity remains open. Bill finalization is defined by the approved T15 policy above; finalized monetary results use two decimal places and `RoundingMode.HALF_UP`.
 2. Minimum order value and whether restaurant minimum is checked on **food subtotal** (recommend yes).
 3. Delivery radius by restaurant; coordinate validity and distance formula (straight-line vs road distance; recommend clearly documented straight-line approximation for the course project).
 4. Deployment values for the configurable base fee and price per kilometre remain open; the delivery-fee formula and validation are approved in Delivery Pricing Policy v1.0 above. Actual peak-hour window/timezone, surcharge rate, express surcharge, and promotional discount rate remain configurable deployment choices; their validation, calculation, and interval semantics are approved in the T13 policy above.
