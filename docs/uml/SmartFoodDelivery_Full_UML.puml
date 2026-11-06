@@ -306,8 +306,12 @@ package "presentation" {
     - orders: OrderService
     - driverAssignment: DriverAssignmentService
     - payments: PaymentService
+    - restaurants: RestaurantRepository
+    - clock: Clock
+    - pricingStrategies: Map<String, DynamicPricingStrategy>
     - input/output: console handles
     --
+    + ConsoleApplication(authentication: AuthenticationService, catalog: CatalogService, orders: OrderService, driverAssignment: DriverAssignmentService, payments: PaymentService, restaurants: RestaurantRepository, clock: Clock, pricingStrategies: Map<String, DynamicPricingStrategy>, input: Readable, output: PrintWriter)
     + run(): void
   }
   class Main #F4F4F4 {
@@ -563,6 +567,8 @@ ConsoleApplication ..> CatalogService : calls
 ConsoleApplication ..> OrderService : calls
 ConsoleApplication ..> DriverAssignmentService : calls
 ConsoleApplication ..> PaymentService : calls
+ConsoleApplication ..> RestaurantRepository : authorizes manager ownership
+ConsoleApplication ..> DynamicPricingStrategy : offers injected compatible choices
 Main ..> ConsoleApplication : starts
 
 note bottom of Order

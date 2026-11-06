@@ -265,9 +265,31 @@ Repository methods may be extended if an acceptance test demonstrates a real nee
 | Type | Fields/dependencies | Public API |
 |---|---|---|
 | `Main` | none (composition root) | `public static void main(String[] args)` — constructs dependencies, loads seed data, registers observers, launches app |
-| `ConsoleApplication` | `AuthenticationService`, `CatalogService`, `OrderService`, `DriverAssignmentService`, `PaymentService`, input/output handles | `run(): void` — manages console interactions without implementing business rules |
+| `ConsoleApplication` | `AuthenticationService`, `CatalogService`, `OrderService`, `DriverAssignmentService`, `PaymentService`, `RestaurantRepository`, `Clock`, labeled configured pricing strategies, injectable input/output | `run(): void` — manages console interactions without implementing business rules |
 
 Console UI is a proposed approach: the course document does not mandate a website or GUI.
+
+### T19 Console Policy — team approved
+
+The console implementation uses this constructor (all arguments required):
+
+```java
+ConsoleApplication(AuthenticationService authentication, CatalogService catalog,
+                   OrderService orders, DriverAssignmentService driverAssignment,
+                   PaymentService payments, RestaurantRepository restaurants,
+                   Clock clock, Map<String, DynamicPricingStrategy> pricingStrategies,
+                   Readable input, PrintWriter output)
+```
+
+- Main (T20) supplies shared dependencies, the creation clock, and a nonempty map of labeled pricing strategies with approved deployment configuration. ConsoleApplication copies the map, preserves choice order, and offers only strategies whose `supports(order)` accepts the draft. It selects exactly one strategy and creates no services, repositories, or strategies. Standard, Express, and Scheduled creation uses the existing constructors; OrderService validates the completed draft.
+- Input/output are borrowed and are not closed by the console. Input is read one line at a time. `run()` returns on Exit or EOF, clears the session, and flushes output. `/back` cancels the current interaction and returns to the main menu. Invalid choices, numbers, IDs, timestamps, and expected service/domain rejections produce messages and return to the menu. Password text is passed unchanged to AuthenticationService and is never printed by the application; terminal input echo depends on the caller-supplied input environment.
+- Public navigation: `1` open restaurants, `2` available restaurant menu and prices, `3` login, `0` exit. Empty catalogs are reported. Current Restaurant has no name accessor, so restaurant display uses its UUID. Catalog access uses the documented CatalogService methods.
+- Customer navigation: `3` logout, `4` place Standard/Express/Scheduled order, `5` view own order by ID, `6` cancel own order, `7` initiate own cash-payment request, plus public catalog and Exit. Customer identity is always taken from the authenticated Customer. Cancellation and payment eligibility are delegated to existing services.
+- Manager navigation: `3` logout, `5` view restaurant order by ID, `6` request status change, `7` request driver assignment, plus public catalog and Exit. Before any order display or mutation, resolve the order's restaurant through the injected RestaurantRepository and require its manager ID to equal the authenticated Manager ID. This lookup also supports currently closed restaurants. Managers cannot place customer orders, cancel customer orders, or initiate customer payments through this menu. Status validation and assignment eligibility remain in the existing services/domain.
+- Unauthenticated users cannot invoke order operations. Only Customer and Manager logins establish console sessions; no driver authentication/menu is introduced. Ownership or manager association is verified before exposing order data or calling mutation services. The approved OrderService methods have no actor parameter: console-level authorization does **not** guarantee authorization for direct callers of OrderService, PaymentService, or DriverAssignmentService.
+- OrderService has no collection/query API: order display is by UUID, not an automatic list of all customer/restaurant orders. A future listing feature needs an approved application-service query contract; the console does not query OrderRepository directly or maintain a duplicate order store.
+- Notifications remain entirely in the existing publisher/observers; the console neither registers observers nor publishes events. Cash-payment acceptance remains PENDING, not confirmed collection; no collection-confirmation service API exists.
+- CatalogService is a T11 dependency. An existing implementation was found on local remote-tracking refs `origin/feature/restaurant-catalog` and `origin/feature/restaurant-menu` (identical CatalogService.java). Integrating teammate code requires explicit direction; T19 must not create a competing implementation or switch/merge branches automatically.
 
 ## J. Relationships for UML class diagram
 
