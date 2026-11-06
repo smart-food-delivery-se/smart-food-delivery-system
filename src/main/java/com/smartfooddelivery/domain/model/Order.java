@@ -41,6 +41,12 @@ public abstract class Order {
     /** Assigned driver, or null until one is assigned. */
     private UUID assignedDriverId;
 
+    /** Calculated pricing, absent until supplied by the pricing workflow. */
+    private PriceBreakdown priceBreakdown;
+
+    /** The single payment attached to this order, if any. */
+    private Payment payment;
+
     /**
      * Initializes the shared state of an order in the {@code PENDING} state.
      *
@@ -136,6 +142,51 @@ public abstract class Order {
      */
     public Optional<UUID> getAssignedDriverId() {
         return Optional.ofNullable(assignedDriverId);
+    }
+
+    /** @return calculated pricing, or empty before pricing is attached */
+    public Optional<PriceBreakdown> getPriceBreakdown() {
+        return Optional.ofNullable(priceBreakdown);
+    }
+
+    /** @return attached payment, or empty before a payment request is recorded */
+    public Optional<Payment> getPayment() {
+        return Optional.ofNullable(payment);
+    }
+
+    /**
+     * Attaches or replaces pricing while the order has no payment.
+     *
+     * @param priceBreakdown non-null calculated price
+     * @throws IllegalArgumentException if pricing is null
+     * @throws IllegalStateException if the order is delivered or a payment exists
+     */
+    public void setPriceBreakdown(PriceBreakdown priceBreakdown) {
+        requireNonNull(priceBreakdown, "Price breakdown");
+        requireNotDelivered();
+        if (payment != null) {
+            throw new IllegalStateException("Pricing cannot change after a payment is attached.");
+        }
+        this.priceBreakdown = priceBreakdown;
+    }
+
+    /**
+     * Records a single payment belonging to this order.
+     *
+     * @param payment non-null payment for this order
+     * @throws IllegalArgumentException if payment is null or belongs to another order
+     * @throws IllegalStateException if the order is delivered or already has a payment
+     */
+    public void attachPayment(Payment payment) {
+        requireNonNull(payment, "Payment");
+        requireNotDelivered();
+        if (this.payment != null) {
+            throw new IllegalStateException("A payment is already attached to this order.");
+        }
+        if (!payment.belongsToOrder(id)) {
+            throw new IllegalArgumentException("Payment must belong to this order.");
+        }
+        this.payment = payment;
     }
 
     /**
@@ -237,6 +288,13 @@ public abstract class Order {
             case OUT_FOR_DELIVERY -> OrderStatus.DELIVERED;
             case DELIVERED, CANCELLED -> null;
         };
+    }
+
+    /** Guards the pricing and payment mutations without changing lifecycle rules. */
+    private void requireNotDelivered() {
+        if (status == OrderStatus.DELIVERED) {
+            throw new IllegalStateException("Delivered orders cannot be modified.");
+        }
     }
 
     private static void requireNonNull(Object value, String fieldName) {

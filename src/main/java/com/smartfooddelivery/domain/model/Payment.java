@@ -66,6 +66,11 @@ public class Payment {
         return amount;
     }
 
+    /** Allows Order to validate payment ownership without adding a public accessor. */
+    boolean belongsToOrder(UUID candidateOrderId) {
+        return orderId.equals(candidateOrderId);
+    }
+
     /**
      * Records confirmed cash collection for a pending payment.
      * Accepting a cash-payment request alone does not authorize this transition.
