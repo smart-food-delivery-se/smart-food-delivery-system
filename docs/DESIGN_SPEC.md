@@ -126,7 +126,7 @@ Dependency columns describe **constructor-injected collaborators**, not extra fi
 
 **Key lifecycle rule:** `Order.transitionTo(...)` recognizes only the specified adjacent lifecycle transitions, and `Order.cancel()` only permits cancellation while PENDING. Before `OUT_FOR_DELIVERY`, require an assigned driver; only READY orders can be assigned a driver in this baseline.
 
-**Transaction note:** An in-memory project can coordinate updates sequentially; if SQL is added later, driver assignment and order updates must be atomic to avoid assigning one driver twice.
+**Transaction note:** The current sequential in-memory driver assignment follows Assignment Persistence Policy v1.0 below. It is not transactionally atomic: repositories retain shared object references, and save failures can leave partial in-memory changes. Atomic assignment would require a separately approved persistence/concurrency design.
 
 ## E. Strategy Pattern — 13 types
 
@@ -196,6 +196,17 @@ The interface methods below are the contracts; implementations provide the algor
 - `NearestDriverStrategy` selects the minimum driver-to-restaurant pickup distance using `GeoLocation.distanceKmTo` in one pass without sorting.
 - `FastestDriverStrategy` calculates the restaurant-to-customer delivery distance once, then calculates each candidate's `ETA_minutes = ((pickupKm + deliveryKm) / averageSpeedKmh) * 60`. Use the same positive, finite configured speed for both legs; exclude preparation, waiting, and traffic delays. Reject invalid route calculations or non-finite estimated times.
 - Both strategies return `Optional.empty()` for an empty candidate list and retain the first candidate in the supplied list on equal distances or equal ETAs. No tolerance or additional tie-breaker is introduced.
+
+### T24 Assignment Persistence Policy v1.0 — team approved
+
+- `DriverAssignmentService(OrderRepository, DriverRepository, RestaurantRepository, DriverSelectionStrategy, OrderEventPublisher)` exposes only `assignDriver(UUID orderId): Driver` under the approved public contract.
+- Require an existing READY order with no assigned driver, its matching restaurant, and valid pickup/delivery locations. Missing order/restaurant lookups raise `NoSuchElementException`; null identifiers or invalid geography raise `IllegalArgumentException`. Invalid lifecycle state, duplicate assignment, and repository/strategy contract violations raise `IllegalStateException`.
+- Retrieve drivers through `DriverRepository.findAll()`, preserve repository iteration order, exclude unavailable drivers, and evaluate each available driver's polymorphic `supportsDelivery(order, pickupKm, deliveryKm)`. Calculate pickup from driver to restaurant and delivery from restaurant to customer with the existing geographic API. Do not duplicate vehicle formulas.
+- Pass an unmodifiable eligible-candidate list to the injected strategy. If no available/eligible driver exists, or the strategy returns `Optional.empty()`, throw `IllegalStateException` before service-owned state changes. A null result or a returned object outside the eligible list is a strategy contract violation; a replacement object sharing a candidate's ID is not accepted as that candidate.
+- Recheck order assignment preconditions and selected-driver availability before mutation. Retain the selection strategy's approved first-candidate tie policy; add no fallback algorithm or concurrency infrastructure.
+- Successful sequence: associate the selected driver through `Order.assignDriver`, mark that driver BUSY, save the updated order, save the updated driver, then publish `OrderEventPublisher.publishDriverAssigned`. Do not transition order status or change other drivers.
+- If either save throws, propagate the exception. Do not publish the event, retry, or automatically roll back. Shared object references mean that the order can remain assigned and the driver BUSY even if a save fails; a later duplicate-assignment check may therefore reject a retry. Transactional atomicity is not guaranteed, and no unassign API is introduced.
+- Publish only after both saves succeed. The existing publisher logs observer failures and continues delivery according to Notification Policy v1.0; these delivery failures do not undo a successful assignment. Customer and selected-driver notifications are handled by their existing observers; restaurant assignment notifications remain excluded.
 
 ## F. Observer Pattern — 5 types
 
@@ -295,7 +306,7 @@ Console UI is a proposed approach: the course document does not mandate a websit
 4. Deployment values for the configurable base fee and price per kilometre remain open; the delivery-fee formula and validation are approved in Delivery Pricing Policy v1.0 above. Actual peak-hour window/timezone, surcharge rate, express surcharge, and promotional discount rate remain configurable deployment choices; their validation, calculation, and interval semantics are approved in the T13 policy above.
 5. Vehicle speeds, bicycle/motorcycle distance limits, car max quantity, electric vehicle range consumption.
 6. Whether selected strategies may stack (baseline says **no**, one dynamic pricing strategy per order).
-7. Driver assignment lifecycle point remains the READY baseline. Notification targeting and failure reporting are approved in Notification Policy v1.0 above; all notification types and the restaurant observer's domain/interface dependencies are implemented. Service integration and the concrete restaurant repository remain separate tasks.
+7. Driver assignment uses the READY baseline and T24 Assignment Persistence Policy v1.0 above. Notification targeting and failure reporting follow Notification Policy v1.0; the assignment service integrates the existing publisher. Application wiring, OrderService integration, and the concrete restaurant repository remain separate tasks.
 8. Credentials/password hashing approach and sample-data management; never commit real credentials.
 9. UI choice (baseline: console), and whether an actual SQL database or persistent storage is needed.
 10. Whether the professor has separately specified acceptance-test percentages or SonarQube quality gate parameters (assignment PDF gives none).
