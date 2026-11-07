@@ -109,4 +109,52 @@ class InMemoryOrderRepositoryTest {
     void shouldRejectNullIdOnFind() {
         assertThrows(IllegalArgumentException.class, () -> repository.findById(null));
     }
+
+    @Test
+    void shouldKeepInstancesIndependentAndReturnEmptyForUnknownIdInEmptyRepository() {
+        InMemoryOrderRepository second = new InMemoryOrderRepository();
+        UUID id = new UUID(0, 301);
+        assertTrue(repository.findById(id).isEmpty());
+        Order firstOrder = newOrder(id);
+        Order secondOrder = newOrder(id);
+        repository.save(firstOrder);
+        assertTrue(second.findById(id).isEmpty());
+        assertTrue(second.findAll().isEmpty());
+
+        second.save(secondOrder);
+
+        assertSame(firstOrder, repository.findById(id).orElseThrow());
+        assertSame(secondOrder, second.findById(id).orElseThrow());
+        assertEquals(List.of(firstOrder), repository.findAll());
+        assertEquals(List.of(secondOrder), second.findAll());
+    }
+
+    @Test
+    void shouldRetainDomainStateAndKeepOneEntryAcrossRepeatedSaves() {
+        Order order = newOrder(new UUID(0, 302));
+        repository.save(order);
+        order.cancel();
+
+        repository.save(order);
+
+        assertSame(order, repository.findById(order.getId()).orElseThrow());
+        assertEquals(com.smartfooddelivery.domain.enums.OrderStatus.CANCELLED,
+                repository.findAll().getFirst().getStatus());
+        assertEquals(List.of(order), repository.findAll());
+    }
+
+    @Test
+    void shouldPreserveRecordsWhenNullOperationsFailAndCollectionsAreModified() {
+        Order order = newOrder(new UUID(0, 303));
+        repository.save(order);
+        List<Order> snapshot = repository.findAll();
+
+        assertThrows(IllegalArgumentException.class, () -> repository.save(null));
+        assertThrows(IllegalArgumentException.class, () -> repository.findById(null));
+        assertThrows(UnsupportedOperationException.class, snapshot::clear);
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.remove(order));
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.set(0, newOrder(new UUID(0, 304))));
+        assertEquals(List.of(order), repository.findAll());
+        assertSame(order, repository.findById(order.getId()).orElseThrow());
+    }
 }
