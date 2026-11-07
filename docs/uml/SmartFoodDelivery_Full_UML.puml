@@ -251,6 +251,20 @@ package "domain.model" {
 }
 
 package "integration" {
+  class EmailService #FDECEC {
+    - username: String
+    - password: String
+    --
+    + EmailService(username: String, password: String)
+    + sendEmail(to: String, subject: String, body: String): void
+  }
+  class EmailNotificationSender #FDECEC {
+    - users: UserRepository
+    - emailService: EmailService
+    --
+    + EmailNotificationSender(users: UserRepository, emailService: EmailService)
+    + send(recipientId: UUID, message: String): void
+  }
   class CashPaymentProcessor #FDECEC {
     + process(payment: Payment): boolean
   }
@@ -372,6 +386,58 @@ package "repository.memory" {
     + save(user: User): void
   }
 }
+
+package "repository.file" {
+  class FileUserRepository {
+    + FileUserRepository(directory: Path)
+  }
+  class FileRestaurantRepository {
+    + FileRestaurantRepository(directory: Path, users: UserRepository)
+  }
+  class FileDriverRepository {
+    + FileDriverRepository(directory: Path)
+  }
+  class FileOrderRepository {
+    + FileOrderRepository(directory: Path, users: UserRepository, restaurants: RestaurantRepository, drivers: DriverRepository)
+  }
+  class JsonStore {
+    - records: Map<UUID, T>
+    - file: Path
+    - revision: byte[]
+    ~ save(entity: T): void
+  }
+  class DomainJson {
+    ~ user(node: JsonNode): User
+    ~ restaurant(node: JsonNode): Restaurant
+    ~ driver(node: JsonNode): Driver
+    ~ order(node: JsonNode): Order
+  }
+}
+
+UserRepository <|.. FileUserRepository
+RestaurantRepository <|.. FileRestaurantRepository
+DriverRepository <|.. FileDriverRepository
+OrderRepository <|.. FileOrderRepository
+FileUserRepository --> JsonStore
+FileRestaurantRepository --> JsonStore
+FileDriverRepository --> JsonStore
+FileOrderRepository --> JsonStore
+JsonStore ..> DomainJson : validates snapshots
+FileRestaurantRepository ..> UserRepository : resolves manager
+FileOrderRepository ..> UserRepository : resolves customer
+FileOrderRepository ..> RestaurantRepository : resolves restaurant
+FileOrderRepository ..> DriverRepository : resolves assignment
+Main ..> FileUserRepository : loads
+Main ..> FileRestaurantRepository : loads
+Main ..> FileDriverRepository : loads
+Main ..> FileOrderRepository : loads
+
+note bottom of JsonStore
+  JSON schemaVersion 1; explicit save; no writes on reads
+  Atomic replacement required; stale revisions rejected
+  Domain restoration uses constructors and lifecycle methods
+  No transaction across JSON files
+end note
 
 package "service" {
   class AuthenticationService #FFF1DB {
@@ -517,6 +583,18 @@ OrderObserver <|.. CustomerNotificationObserver
 OrderObserver <|.. RestaurantNotificationObserver
 OrderObserver <|.. DriverNotificationObserver
 NotificationSender <|.. ConsoleNotificationSender
+NotificationSender <|.. EmailNotificationSender
+EmailNotificationSender ..> EmailService : sends customer email
+EmailNotificationSender ..> UserRepository : resolves customer address
+Main ..> EmailService : configures via Dotenv
+Main ..> EmailNotificationSender : injects into one customer observer
+
+note bottom of EmailService
+  Gmail SMTP 587; authentication; required STARTTLS
+  Session + Authenticator + MimeMessage + Transport.send
+  Finite socket timeouts; sanitized failures; no retries
+  EMAIL_USERNAME and EMAIL_PASSWORD in environment or local .env
+end note
 PaymentProcessor <|.. CashPaymentProcessor
 UserRepository <|.. InMemoryUserRepository
 RestaurantRepository <|.. InMemoryRestaurantRepository
