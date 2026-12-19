@@ -75,10 +75,8 @@ public final class PricingService {
         if (adjustment == null) {
             throw new IllegalStateException("Pricing strategy must return an adjustment.");
         }
-        if (adjustment.signum() < 0) {
-            if (adjustment.negate().compareTo(subtotal) > 0) {
-                throw new IllegalStateException("Discount must not exceed the eligible subtotal.");
-            }
+        if (adjustment.signum() < 0 && adjustment.negate().compareTo(subtotal) > 0) {
+            throw new IllegalStateException("Discount must not exceed the eligible subtotal.");
         }
         adjustment = adjustment.setScale(MONETARY_SCALE, RoundingMode.HALF_UP);
         BigDecimal zero = BigDecimal.ZERO.setScale(MONETARY_SCALE);

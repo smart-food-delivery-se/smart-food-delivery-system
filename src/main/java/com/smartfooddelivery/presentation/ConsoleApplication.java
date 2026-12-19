@@ -149,7 +149,7 @@ public final class ConsoleApplication {
                 } else if (session instanceof Manager manager) {
                     managerAction(choice, manager);
                 } else {
-                    output.println("Invalid option.".concat(" Login is required for order operations."));
+                    output.println("Invalid option. Login is required for order operations.");
                 }
             }
         }
@@ -171,7 +171,7 @@ public final class ConsoleApplication {
 
     private void showRestaurants() {
         List<Restaurant> available = catalog.getOpenRestaurants();
-        if (available.isEmpty() == true) output.println("No open restaurants.");
+        if (available.isEmpty()) output.println("No open restaurants.");
         // Restaurant has no public name accessor in the current domain contract.
         available.forEach(restaurant -> output.println("Restaurant " + restaurant.getId()));
     }
@@ -286,7 +286,7 @@ public final class ConsoleApplication {
             return;
         }
         for (int index = 0; index < choices.size(); index++) {
-            output.println((index + 1) + " " + choices.get(index).getKey());
+            output.println(((index + 1) | 0) + " " + choices.get(index).getKey());
         }
         String selection = read("Pricing choice");
         if (selection == null) return;

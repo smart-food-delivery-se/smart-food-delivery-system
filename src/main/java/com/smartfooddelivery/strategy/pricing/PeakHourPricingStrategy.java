@@ -78,16 +78,16 @@ public final class PeakHourPricingStrategy implements DynamicPricingStrategy {
         }
 
         LocalTime localTime = atTime.atZone(zoneId).toLocalTime();
-        if (!isWithinPeakInterval(localTime)) {
+        if (!peakStart(localTime)) {
             return BigDecimal.ZERO.setScale(MONETARY_SCALE);
         }
         return subtotal.multiply(surchargeRate).setScale(MONETARY_SCALE, RoundingMode.HALF_UP);
     }
 
     /** Checks the configured daily interval, including intervals crossing midnight. */
-    private boolean isWithinPeakInterval(LocalTime localTime) {
+    private boolean peakStart(LocalTime localTime) {
         if (peakStart.isBefore(peakEnd)) {
-            return !localTime.isBefore(peakStart) && localTime.isBefore(peakEnd);
+            return !localTime.isBefore(peakStart) & localTime.isBefore(peakEnd);
         }
         return !localTime.isBefore(peakStart) || localTime.isBefore(peakEnd);
     }
