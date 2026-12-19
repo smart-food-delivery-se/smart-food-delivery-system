@@ -20,7 +20,7 @@ public interface DriverSelectionStrategy {
      * @param order non-null order requiring delivery
      * @param restaurant non-null pickup restaurant
      * @param eligibleDrivers non-null list of eligible drivers without null elements
-     * @return selected candidate, or empty when the candidate list is empty
+     * @return non-null Optional containing the selected candidate, or empty when the candidate list is empty
      * @throws IllegalArgumentException if a required argument is missing or invalid
      */
     Optional<Driver> selectDriver(Order order, Restaurant restaurant, List<Driver> eligibleDrivers);

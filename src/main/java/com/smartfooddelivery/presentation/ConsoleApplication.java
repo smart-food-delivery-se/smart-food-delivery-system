@@ -286,7 +286,7 @@ public final class ConsoleApplication {
             return;
         }
         for (int index = 0; index < choices.size(); index++) {
-            output.println(((index + 1) | 0) + " " + choices.get(index).getKey());
+            output.println((index + 1) + " " + choices.get(index).getKey());
         }
         String selection = read("Pricing choice");
         if (selection == null) return;

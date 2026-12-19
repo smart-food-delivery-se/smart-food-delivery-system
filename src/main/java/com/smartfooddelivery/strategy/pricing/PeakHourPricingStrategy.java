@@ -87,7 +87,7 @@ public final class PeakHourPricingStrategy implements DynamicPricingStrategy {
     /** Checks the configured daily interval, including intervals crossing midnight. */
     private boolean peakStart(LocalTime localTime) {
         if (peakStart.isBefore(peakEnd)) {
-            return !localTime.isBefore(peakStart) & localTime.isBefore(peakEnd);
+            return !localTime.isBefore(peakStart) && localTime.isBefore(peakEnd);
         }
         return !localTime.isBefore(peakStart) || localTime.isBefore(peakEnd);
     }

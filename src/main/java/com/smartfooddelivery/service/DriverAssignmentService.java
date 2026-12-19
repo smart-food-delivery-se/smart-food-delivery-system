@@ -99,10 +99,8 @@ public final class DriverAssignmentService {
             throw new IllegalStateException("No available driver supports this delivery.");
         }
 
-        Optional<Driver> result = selection.selectDriver(order, restaurant, eligible);
-        if (result == null) {
-            throw new IllegalStateException("Selection strategy must return an Optional result.");
-        }
+        Optional<Driver> result = Optional.ofNullable(selection.selectDriver(order, restaurant, eligible))
+                .orElseThrow(() -> new IllegalStateException("Selection strategy must return an Optional result."));
         Driver selected = result.orElseThrow(() -> new IllegalStateException("No eligible driver was selected."));
         // Require the actual candidate object, not a replacement with a matching ID.
         if (eligible.stream().noneMatch(candidate -> candidate == selected)) {

@@ -26,6 +26,9 @@ public abstract class User {
     /** Number of random bytes in each password's salt. */
     private static final int SALT_BYTES = 16;
 
+    /** Shared thread-safe generator; each password still receives a fresh salt. */
+    private static final SecureRandom SALT_RANDOM = new SecureRandom();
+
     /** Length of the derived key in bits. */
     private static final int HASH_BITS = 256;
 
@@ -109,7 +112,7 @@ public abstract class User {
     public static String hashPassword(String password) {
         requireNonBlank(password, "Password");
         byte[] salt = new byte[SALT_BYTES];
-        new SecureRandom().nextBytes(salt);
+        SALT_RANDOM.nextBytes(salt);
         byte[] derivedKey = deriveKey(password, salt);
         try {
             Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
