@@ -185,7 +185,8 @@ class DemoDataInitializerTest {
     }
 
     private String launch(boolean enabled, String source) throws Exception {
-        var command = List.of(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
+        String javaExecutable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+        var command = List.of(Path.of(System.getProperty("java.home"), "bin", javaExecutable).toString(),
                 "-javaagent:" + Path.of(org.mockito.Mockito.class.getProtectionDomain().getCodeSource().getLocation().toURI()),
                 "-cp", System.getProperty("java.class.path"), "-Dsmartfood.data.directory=" + directory,
                 "-Dsmartfood.demo.seed=" + enabled, "-Dsmartfood.delivery.baseFee=0", "-Dsmartfood.delivery.feePerKm=0",
