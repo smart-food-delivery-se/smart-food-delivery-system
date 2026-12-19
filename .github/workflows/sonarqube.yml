@@ -1,0 +1,50 @@
+
+name: Build, Test and SonarQube Analysis
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Build, test and generate coverage
+        run: mvn -B clean verify
+
+      - name: Verify JaCoCo XML report
+        run: test -f target/site/jacoco/jacoco.xml
+
+      - name: Authenticate with SonarQube Cloud
+        id: auth
+        uses: SonarSource/sonarqube-auth-action@v1
+
+      - name: Analyze with SonarQube Cloud
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          -Dsonar.host.url=https://sonarcloud.io
+          -Dsonar.organization=${{ steps.auth.outputs.organization }}
+          -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
+          -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
